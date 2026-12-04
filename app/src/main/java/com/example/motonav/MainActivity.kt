@@ -191,6 +191,7 @@ class MainActivity : AppCompatActivity() {
         Brightness.load(this)
         NaviVoice.load(this)                           // v3.8 导航语音设置
         RemotePushServer.load(this)
+        WifiConnector.load(this)
 
         window.statusBarColor = BG
         window.navigationBarColor = BG
@@ -226,6 +227,7 @@ class MainActivity : AppCompatActivity() {
         dashCol.addView(activeResumeCard())
         dashCol.addView(cruiseCard())
         dashCol.addView(quickStyleCard())
+        dashCol.addView(wifiCard())
 
         // Tab 1: 导航（搜地点 + 粘贴高德分享 + 最近去过）
         val (navScroll, navCol) = makeTabScroll()
@@ -240,6 +242,7 @@ class MainActivity : AppCompatActivity() {
         setCol.addView(section("map", "🗺", "码表风格与显示", { mapSummary() }) { mapSection(it) })
         setCol.addView(section("voice", "🔊", "导航语音", { voiceSummary() }) { voiceSection(it) })
         setCol.addView(section("key", "🔑", "地图 Key 与天气", { keySummary() }, forceOpen = !Keys.hasAmap(this)) { keySection(it) })
+        setCol.addView(section("wifi", "📶", "Wi-Fi 与自动连接", { wifiSummary() }) { wifiSection(it) })
         setCol.addView(section("remote", "📲", "远程投送（苹果快捷指令）", { remoteSummary() }) { remoteSection(it) })
         setCol.addView(section("sys", "⚙", "权限与系统", { sysSummary() }) { sysSection(it) })
         devWrap = section("dev", "🛠", "开发者选项", { "底图来源、高德探测、运行日志" }) { devSection(it) }.apply {
@@ -270,6 +273,9 @@ class MainActivity : AppCompatActivity() {
             handler.postDelayed({ requestPermissions(CallWatcher.PERMS, 7) }, 800)
         // v6.5 仅当首次安装且高德 key 未填时弹出提示；也可先点「离线演示」直接体验 12 种风格
         if (savedInstanceState == null && !Keys.hasAmap(this)) handler.post { showKeyDialog(first = true) }
+        if (savedInstanceState == null && WifiConnector.autoConnectOnLaunch && WifiConnector.presetSsid.isNotBlank()) {
+            handler.postDelayed({ WifiConnector.connectPreset(this, manual = false) }, 350L)
+        }
     }
 
     // ================= 页面各部分 =================
@@ -277,7 +283,7 @@ class MainActivity : AppCompatActivity() {
     /** 顶部标题：霓虹粉斜体 MotoNav，带青色光晕 */
     private fun header(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(4), dp(2), 0, dp(10))
+        setPadding(dp(4), dp(2), 0, dp(6))
         addView(TextView(context).apply {
             text = "MotoNav"
             textSize = 26f
@@ -1369,6 +1375,237 @@ class MainActivity : AppCompatActivity() {
         return wrapMargin(card)
     }
 
+    /** 首页 Wi-Fi 状态卡片：显示当前 Wi-Fi 连接状态与预设 Wi-Fi；未连/连到别的 Wi-Fi 时提供一键连接按钮 */
+    private fun wifiCard(): View {
+        val card = card()
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val dot = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SUB) } }
+        top.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(10) })
+
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val stateLabel = label("Wi-Fi 检测中…", 14f, TEXT, bold = true).apply {
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val presetLabel = label("", 11.5f, SUB).apply {
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setOnClickListener { showWifiConfigDialog() }
+        }
+        col.addView(stateLabel)
+        col.addView(presetLabel)
+        top.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(textLink("配置 ›") { showWifiConfigDialog() })
+        card.addView(top)
+
+        val noteLabel = label("", 11.5f, AMBER).apply {
+            setPadding(0, dp(4), 0, 0)
+            maxLines = 2
+            visibility = View.GONE
+        }
+        card.addView(noteLabel)
+
+        val actionBtn = pillButton("", CYAN) {
+            val st = WifiConnector.status(this, force = true)
+            if (st.presetSsid.isBlank()) {
+                showWifiConfigDialog()
+            } else if (!st.matchesPreset) {
+                WifiConnector.connectPreset(this, manual = true)
+            }
+        }
+        card.addView(actionBtn, LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(6) })
+
+        refreshers += {
+            val st = WifiConnector.status(this)
+            val preset = st.presetSsid
+            val dotCol = when {
+                st.matchesPreset -> GREEN
+                !st.wifiEnabled || !st.connected -> RED
+                preset.isEmpty() -> CYAN
+                else -> AMBER
+            }
+            setDot(dot, dotCol)
+            stateLabel.text = when {
+                !st.wifiEnabled -> "Wi-Fi 未开启"
+                !st.connected -> "Wi-Fi 未连接"
+                st.unknownSsid -> "已连 Wi-Fi（需开定位看名称）"
+                st.matchesPreset -> "已连预设 · ${st.currentSsid}"
+                preset.isNotEmpty() -> "已连别的 Wi-Fi · ${st.currentSsid}"
+                else -> "Wi-Fi 已连接 · ${st.currentSsid}"
+            }
+            val modeTxt = if (WifiConnector.autoConnectOnLaunch) "启动自动" else "手动"
+            presetLabel.text = if (preset.isEmpty()) {
+                "预设 Wi-Fi：未设置（点此填写） · $modeTxt"
+            } else {
+                "预设 Wi-Fi：$preset · $modeTxt"
+            }
+
+            val note = WifiConnector.statusNote
+            noteLabel.text = note
+            noteLabel.setTextColor(if (st.matchesPreset) GREEN else AMBER)
+            noteLabel.visibility = if (note.isBlank() || st.matchesPreset) View.GONE else View.VISIBLE
+
+            if (st.matchesPreset) {
+                actionBtn.visibility = View.GONE
+            } else {
+                actionBtn.visibility = View.VISIBLE
+                val (txt, btnCol) = when {
+                    preset.isBlank() -> "设置预设 Wi-Fi" to PURPLE
+                    WifiConnector.connecting -> "正在连接「$preset」…" to STROKE
+                    !st.wifiEnabled -> "开启并连接「$preset」" to AMBER
+                    st.connected -> "切换到「$preset」" to AMBER
+                    else -> "连接「$preset」" to CYAN
+                }
+                actionBtn.text = txt
+                (actionBtn.background as? GradientDrawable)?.setColor(btnCol)
+            }
+        }
+        return wrapMargin(card)
+    }
+
+    // ================= Wi-Fi 与启动自动连接设置 =================
+
+    private fun wifiSummary(): String {
+        val st = WifiConnector.status(this)
+        val cur = when {
+            !st.wifiEnabled -> "Wi-Fi 关"
+            !st.connected -> "未连接"
+            st.unknownSsid -> "已连接"
+            else -> st.currentSsid
+        }
+        val preset = st.presetSsid.ifEmpty { "未设预设" }
+        val mode = if (WifiConnector.autoConnectOnLaunch) "自动" else "手动"
+        return "$cur · 预设:$preset · $mode"
+    }
+
+    private fun wifiSection(card: LinearLayout) {
+        val infoLabel = label("", 12.5f, SUB).apply { maxLines = 3; setPadding(0, dp(2), 0, dp(8)) }
+        card.addView(infoLabel)
+
+        card.addView(settingRow(
+            "连接方式切换",
+            "启动自动：打开 App 自动连预设 Wi-Fi；手动：仅按按钮时连接",
+            segmented(listOf(0 to "手动连接", 1 to "启动自动"), { if (WifiConnector.autoConnectOnLaunch) 1 else 0 }) { m ->
+                WifiConnector.setAutoConnect(this, m == 1)
+                toast(if (m == 1) "已切换为：启动应用自动连接" else "已切换为：仅手动连接")
+            }
+        ))
+        card.addView(divider())
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
+        val cfgBtn = pillButton("填写名称和密码", PURPLE) { showWifiConfigDialog() }
+        val tryBtn = pillButton("尝试连接", CYAN) {
+            val st = WifiConnector.status(this, force = true)
+            if (st.presetSsid.isBlank()) showWifiConfigDialog()
+            else WifiConnector.connectPreset(this, manual = true)
+        }
+        btnRow.addView(cfgBtn, LinearLayout.LayoutParams(0, dp(40), 1f))
+        btnRow.addView(tryBtn, LinearLayout.LayoutParams(0, dp(40), 1f).apply { leftMargin = dp(8) })
+        card.addView(btnRow)
+
+        refreshers += {
+            val st = WifiConnector.status(this)
+            val curDesc = when {
+                !st.wifiEnabled -> "未开启"
+                !st.connected -> "未连接"
+                st.unknownSsid -> "已连接（开启定位可看名称）"
+                else -> "已连「${st.currentSsid}」"
+            }
+            val presetDesc = if (st.presetSsid.isBlank()) "未设置" else {
+                val pwdMask = if (WifiConnector.presetPassword.isEmpty()) "无密码" else "已填密码"
+                "「${st.presetSsid}」（$pwdMask）"
+            }
+            infoLabel.text = "当前状态：$curDesc\n预设网络：$presetDesc"
+            tryBtn.visibility = if (st.matchesPreset) View.GONE else View.VISIBLE
+            tryBtn.text = if (st.presetSsid.isBlank()) "去设置" else if (WifiConnector.connecting) "连接中…" else "尝试连接"
+        }
+    }
+
+    private fun showWifiConfigDialog() {
+        WifiConnector.load(this)
+        val cur = WifiConnector.status(this, force = true)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        box.addView(label("预设 Wi-Fi 名称（SSID）", 13f, TEXT, bold = true))
+        val ssidIn = EditText(this).apply {
+            hint = "如：iPhone热点（区分大小写）"
+            setText(WifiConnector.presetSsid)
+            setTextColor(TEXT); setHintTextColor(SUB); setSingleLine(true)
+        }
+        box.addView(ssidIn, lpMatch(top = 4, bottom = 4))
+        if (cur.connected && !cur.unknownSsid && cur.currentSsid.isNotBlank()) {
+            box.addView(textLink("填入当前已连 Wi-Fi：${cur.currentSsid}") {
+                ssidIn.setText(cur.currentSsid)
+                ssidIn.setSelection(cur.currentSsid.length)
+            }.apply { setPadding(0, dp(2), 0, dp(8)) })
+        }
+
+        box.addView(label("Wi-Fi 密码（无密码热点留空；有密码需 8~63 位）", 13f, TEXT, bold = true))
+        val passIn = EditText(this).apply {
+            hint = "留空或输入密码"
+            setText(WifiConnector.presetPassword)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(TEXT); setHintTextColor(SUB); setSingleLine(true)
+        }
+        box.addView(passIn, lpMatch(top = 4, bottom = 4))
+
+        var showPwd = false
+        val togglePwdLink = label("显示密码", 12f, CYAN).apply { setPadding(0, dp(2), 0, dp(10)) }
+        togglePwdLink.setOnClickListener {
+            showPwd = !showPwd
+            passIn.inputType = if (showPwd) {
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            passIn.setSelection(passIn.text?.length ?: 0)
+            togglePwdLink.text = if (showPwd) "隐藏密码" else "显示密码"
+        }
+        box.addView(togglePwdLink)
+
+        var autoChoice = WifiConnector.autoConnectOnLaunch
+        box.addView(settingRow("启动应用自动连接", "开启后每次打开 App 自动尝试连此 Wi-Fi",
+            toggle({ autoChoice }) { autoChoice = it }))
+
+        fun trySave(): Boolean {
+            val s = ssidIn.text.toString().trim()
+            val p = passIn.text.toString()
+            if (s.isEmpty()) {
+                toast("请填写 Wi-Fi 名称")
+                return false
+            }
+            if (p.isNotEmpty() && p.length !in 8..63) {
+                toast("WPA Wi-Fi 密码需为 8~63 位（无密码请清空）")
+                return false
+            }
+            WifiConnector.saveConfig(this, s, p, autoChoice)
+            return true
+        }
+
+        val dlg = android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("预设 Wi-Fi 设置")
+            .setView(box)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("保存并连接", null)
+            .setPositiveButton("保存", null)
+            .create()
+        dlg.show()
+        dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (trySave()) {
+                toast("已保存预设 Wi-Fi：${WifiConnector.presetSsid}")
+                dlg.dismiss()
+            }
+        }
+        dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            if (trySave()) {
+                dlg.dismiss()
+                WifiConnector.connectPreset(this, manual = true)
+            }
+        }
+    }
+
     private fun sysSection(card: LinearLayout) {
         card.addView(settingRow("位置权限", "定位、后台服务与导航必需",
             textLink(if (hasPermissions()) "已授权 ✓" else "去授权") { requestAllPermissions() }))
@@ -1698,6 +1935,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        WifiConnector.invalidateCache()
         if (searchInput?.text.isNullOrBlank()) refreshHomeIdle?.invoke()     // v6.3 选路线页回来：更新“最近去过”
     }
 
