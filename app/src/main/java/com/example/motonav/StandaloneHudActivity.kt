@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -18,11 +19,13 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.amap.api.navi.AMapNavi
+import kotlin.math.hypot
 
 /**
  * Standalone full-screen HUD activity replacing the ESP32 round display.
@@ -52,7 +55,7 @@ class StandaloneHudActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var root: FrameLayout
     private lateinit var hudView: StandaloneHudView
-    private lateinit var controlsBar: HorizontalScrollView
+    private var controlsBar: HorizontalScrollView? = null
     private var styleBtn: TextView? = null
     private var modeBtn: TextView? = null
     private var nightBtn: TextView? = null
@@ -72,6 +75,17 @@ class StandaloneHudActivity : AppCompatActivity() {
     private var navi: AMapNavi? = null
     private var exited = false
     private var lastBack = 0L
+
+    // 3-second long-press circular progress state
+    private var holding = false
+    private var rollingBack = false
+    private var holdProgress = 0f
+    private var holdStartMs = 0L
+    private var rollbackStartMs = 0L
+    private var rollbackFrom = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var navMenuDialog: AlertDialog? = null
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(WatchViewport.wrapContext(newBase))
@@ -115,19 +129,11 @@ class StandaloneHudActivity : AppCompatActivity() {
         hudView = StandaloneHudView(this)
         root.addView(hudView, FrameLayout.LayoutParams(-1, -1))
 
-        buildControls()
+        if (mode == MODE_DEMO) buildControls()
         buildSuggestCard()
         setContentView(WatchViewport.wrapContent(this, root, controlsBar))
 
-        hudView.setOnClickListener {
-            val t = SystemClock.elapsedRealtime()
-            if (LocalHudBus.arriveAt > 0 && t - LocalHudBus.arriveAt < 7000) {
-                LocalHudBus.arriveAt = 0L
-                hudView.invalidate()
-            } else {
-                controlsBar.visibility = if (controlsBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            }
-        }
+        setupHoldGesture()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -168,6 +174,203 @@ class StandaloneHudActivity : AppCompatActivity() {
             n.startNavi(if (emulate) 2 else 1)
         } catch (e: Exception) {
             Toast.makeText(this, "导航启动失败：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val holdAnimTick = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            if (holding) {
+                val p = ((now - holdStartMs) / 3000f).coerceIn(0f, 1f)
+                holdProgress = p
+                hudView.setHoldState(p, holding = true)
+                if (p >= 1f) {
+                    holding = false
+                    rollingBack = false
+                    holdProgress = 0f
+                    hudView.setHoldState(0f, holding = false)
+                    try { hudView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } catch (_: Throwable) {}
+                    showNavMenu()
+                    return
+                }
+                hudView.postOnAnimation(this)
+            } else if (rollingBack) {
+                val p = (rollbackFrom - (now - rollbackStartMs) * 0.0016f).coerceAtLeast(0f)
+                holdProgress = p
+                hudView.setHoldState(p, holding = false)
+                if (p > 0f) {
+                    hudView.postOnAnimation(this)
+                } else {
+                    rollingBack = false
+                    holdProgress = 0f
+                }
+            }
+        }
+    }
+
+    private fun startRollback(now: Long) {
+        holding = false
+        if (holdProgress <= 0.02f) {
+            rollingBack = false
+            holdProgress = 0f
+            hudView.setHoldState(0f, holding = false)
+            return
+        }
+        rollingBack = true
+        rollbackFrom = holdProgress
+        rollbackStartMs = now
+        hudView.removeCallbacks(holdAnimTick)
+        hudView.postOnAnimation(holdAnimTick)
+    }
+
+    private fun setupHoldGesture() {
+        val slop = dp(28).toFloat()
+        hudView.setOnTouchListener { _, ev ->
+            val now = SystemClock.elapsedRealtime()
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (LocalHudBus.arriveAt > 0 && now - LocalHudBus.arriveAt < 7000) {
+                        LocalHudBus.arriveAt = 0L
+                        hudView.invalidate()
+                        return@setOnTouchListener true
+                    }
+                    downX = ev.x
+                    downY = ev.y
+                    rollingBack = false
+                    holding = true
+                    holdStartMs = now - (holdProgress * 3000L).toLong()
+                    hudView.removeCallbacks(holdAnimTick)
+                    hudView.postOnAnimation(holdAnimTick)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (holding && hypot(ev.x - downX, ev.y - downY) > slop) {
+                        startRollback(now)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (holding) startRollback(now)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun showNavMenu() {
+        if (isFinishing || navMenuDialog?.isShowing == true) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(NavStyle.CARD_SOLID)
+            setPadding(dp(12), dp(10), dp(12), dp(12))
+        }
+
+        fun menuBtn(label: String, color: Int = NavStyle.TEXT, bgColor: Int = NavStyle.CARD2, onClick: (TextView) -> Unit): TextView {
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(color)
+                typeface = NavStyle.BOLD
+                gravity = Gravity.CENTER
+                background = NavStyle.round(this@StandaloneHudActivity, bgColor, 12f, NavStyle.STROKE)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            }
+            tv.setOnClickListener { onClick(tv) }
+            box.addView(tv, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            return tv
+        }
+
+        lateinit var dlg: AlertDialog
+
+        menuBtn("地图风格：${MapFeeder.themeName()}", NavStyle.CYAN) {
+            dlg.dismiss()
+            showStylePicker()
+        }
+
+        menuBtn("显示模式：${if (MapFeeder.enabled) "小地图" else "大箭头"}") { tv ->
+            MapFeeder.setEnabled(!MapFeeder.enabled)
+            tv.text = "显示模式：${if (MapFeeder.enabled) "小地图" else "大箭头"}"
+            refreshUi()
+        }
+
+        fun nightLabel() = when (MapFeeder.nightMode) {
+            MapFeeder.NIGHT_ON -> "夜间（固定）"
+            MapFeeder.NIGHT_OFF -> "白天（固定）"
+            else -> "自动（当前${if (MapFeeder.nightNow) "夜间" else "白天"}）"
+        }
+        menuBtn("昼夜配色：${nightLabel()}") { tv ->
+            val next = when (MapFeeder.nightMode) {
+                MapFeeder.NIGHT_AUTO -> MapFeeder.NIGHT_OFF
+                MapFeeder.NIGHT_OFF -> MapFeeder.NIGHT_ON
+                else -> MapFeeder.NIGHT_AUTO
+            }
+            MapFeeder.setNightMode(next)
+            tv.text = "昼夜配色：${nightLabel()}"
+            refreshUi()
+        }
+
+        menuBtn("弯道上色：${if (MapFeeder.curve) "开启" else "关闭"}", NavStyle.AMBER) { tv ->
+            MapFeeder.setCurve(!MapFeeder.curve)
+            tv.text = "弯道上色：${if (MapFeeder.curve) "开启" else "关闭"}"
+        }
+
+        menuBtn("清爽模式：${if (MapFeeder.clean) "开启" else "关闭"}") { tv ->
+            MapFeeder.setClean(!MapFeeder.clean)
+            tv.text = "清爽模式：${if (MapFeeder.clean) "开启" else "关闭"}"
+        }
+
+        if (mode == MODE_NAVI) {
+            menuBtn("语音播报：${if (muted) "已静音" else "播报中"}") { tv ->
+                toggleMute()
+                tv.text = "语音播报：${if (muted) "已静音" else "播报中"}"
+            }
+            if (emulate) {
+                menuBtn("模拟导航：${if (paused) "已暂停（点击继续）" else "运行中（点击暂停）"}", NavStyle.AMBER) { tv ->
+                    togglePause()
+                    tv.text = "模拟导航：${if (paused) "已暂停（点击继续）" else "运行中（点击暂停）"}"
+                }
+                menuBtn("模拟车速：${emuSpeeds[emuIdx]} km/h（点击切换）", NavStyle.CYAN) { tv ->
+                    cycleEmuSpeed()
+                    tv.text = "模拟车速：${emuSpeeds[emuIdx]} km/h（点击切换）"
+                }
+            }
+            menuBtn("切换高德原版地图") {
+                dlg.dismiss()
+                startActivity(Intent(this, NavActivity::class.java).putExtra("emu", emulate).putExtra("dest", destName))
+                finish()
+            }
+        } else if (mode == MODE_DEMO) {
+            menuBtn("演示切换：${if (LocalHudBus.cruiseOn) "巡航" else "导航"}", NavStyle.CYAN) { tv ->
+                LocalHudBus.onCommand(if (LocalHudBus.cruiseOn) "#z,0" else "#z,1")
+                tv.text = "演示切换：${if (LocalHudBus.cruiseOn) "巡航" else "导航"}"
+            }
+        }
+
+        val exitLabel = when (mode) {
+            MODE_CRUISE -> "结束巡航"
+            MODE_DEMO -> "退出演示"
+            else -> "结束导航"
+        }
+        menuBtn(exitLabel, Color.WHITE, Color.parseColor("#99303A")) {
+            dlg.dismiss()
+            exitHud()
+        }
+
+        menuBtn("返回导航画面", NavStyle.SUB) {
+            dlg.dismiss()
+        }
+
+        val scroll = ScrollView(this).apply { addView(box) }
+        dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("导航菜单")
+            .setView(scroll)
+            .create()
+        navMenuDialog = dlg
+        dlg.show()
+        val (bw, _) = WatchViewport.boxPixels(this)
+        if (WatchViewport.isBoxed(this)) {
+            dlg.window?.setLayout((bw * 0.92f).toInt(), android.view.WindowManager.LayoutParams.WRAP_CONTENT)
         }
     }
 
@@ -346,6 +549,8 @@ class StandaloneHudActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        navMenuDialog?.dismiss()
+        hudView.removeCallbacks(holdAnimTick)
         handler.removeCallbacksAndMessages(null)
         if (!exited) {
             when (mode) {

@@ -131,6 +131,18 @@ class StandaloneHudView(context: Context) : View(context) {
     private var ringTarget = 0f
     private var ringDir = ""
 
+    private var holdProgress = 0f
+    private var holdHolding = false
+
+    fun setHoldState(progress: Float, holding: Boolean) {
+        val p = progress.coerceIn(0f, 1f)
+        if (p != holdProgress || holding != holdHolding) {
+            holdProgress = p
+            holdHolding = holding
+            invalidate()
+        }
+    }
+
     // Cached raster bitmap
     private var cachedRasterRef: LocalHudBus.RasterMap? = null
     private var cachedTheme = -1
@@ -205,6 +217,9 @@ class StandaloneHudView(context: Context) : View(context) {
         canvas.clipPath(clipPath)
 
         drawLogicalFrame(canvas)
+        if (holdProgress > 0.015f) {
+            drawHoldMenuRing(canvas)
+        }
 
         canvas.restore()
         canvas.restore()
@@ -1094,6 +1109,54 @@ class StandaloneHudView(context: Context) : View(context) {
             strokePaint.color = Color.parseColor("#FF3B30"); strokePaint.strokeWidth = 2.5f
             c.drawLine(32f, 144f, 56f, 124f, strokePaint)
         }
+    }
+
+    private fun drawHoldMenuRing(c: Canvas) {
+        val p = holdProgress.coerceIn(0f, 1f)
+        val r = 146f
+        val bgR = 164f
+        val cyRing = CY + 8f
+        // Backdrop disc so the large ring stands out over any map/HUD background
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb((215 * min(1f, p * 4f)).roundToInt(), 14, 10, 22)
+        c.drawCircle(CX, cyRing, bgR, paint)
+
+        // Track ring
+        strokePaint.color = Color.argb(80, 255, 255, 255)
+        strokePaint.strokeWidth = 15f
+        c.drawCircle(CX, cyRing, r, strokePaint)
+
+        // Progress arc from 12 o'clock clockwise
+        val arcCol = when {
+            !holdHolding -> Color.parseColor("#FFB547")
+            p >= 0.8f -> Color.parseColor("#FF4FB4")
+            else -> Color.parseColor("#43E1F0")
+        }
+        // Subtle outer glow around active progress arc
+        strokePaint.color = Color.argb(65, Color.red(arcCol), Color.green(arcCol), Color.blue(arcCol))
+        strokePaint.strokeWidth = 25f
+        val arcRect = RectF(CX - r, cyRing - r, CX + r, cyRing + r)
+        c.drawArc(arcRect, -90f, 360f * p, false, strokePaint)
+
+        strokePaint.color = arcCol
+        strokePaint.strokeWidth = 15f
+        c.drawArc(arcRect, -90f, 360f * p, false, strokePaint)
+
+        // Bright head dot at arc tip so progress is unmistakable around the fingertip
+        if (p > 0.01f) {
+            val headRad = Math.toRadians((-90f + 360f * p).toDouble())
+            val hx = (CX + r * cos(headRad)).toFloat()
+            val hy = (cyRing + r * sin(headRad)).toFloat()
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            c.drawCircle(hx, hy, 9.5f, paint)
+        }
+
+        val remainSec = ((1f - p) * 3.0f).coerceAtLeast(0f)
+        val mainText = if (holdHolding) "%.1fs".format(remainSec) else "已松开"
+        drawCenteredText(c, mainText, CX, cyRing + 4f, 32f, Color.WHITE)
+        val subText = if (holdHolding) "长按打开菜单" else "回退取消"
+        drawCenteredText(c, subText, CX, cyRing + 34f, 14f, Color.parseColor("#C8C0DA"))
     }
 
     private fun drawBanner(c: Canvas, text: String, y: Float, color: Int) {
