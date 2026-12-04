@@ -53,9 +53,9 @@ class StandaloneHudActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private lateinit var hudView: StandaloneHudView
     private lateinit var controlsBar: HorizontalScrollView
-    private lateinit var styleBtn: TextView
-    private lateinit var modeBtn: TextView
-    private lateinit var nightBtn: TextView
+    private var styleBtn: TextView? = null
+    private var modeBtn: TextView? = null
+    private var nightBtn: TextView? = null
     private var pauseBtn: TextView? = null
     private var emuSpeedBtn: TextView? = null
     private var muteBtn: TextView? = null
@@ -196,25 +196,25 @@ class StandaloneHudActivity : AppCompatActivity() {
             }
         }
 
-        styleBtn = chip("风格") { showStylePicker() }
-        modeBtn = chip("小地图", NavStyle.CYAN) {
-            MapFeeder.setEnabled(!MapFeeder.enabled)
-            refreshUi()
-        }
-        nightBtn = chip("日/夜") {
-            val next = if (MapFeeder.nightNow) MapFeeder.NIGHT_OFF else MapFeeder.NIGHT_ON
-            MapFeeder.setNightMode(next)
-            refreshUi()
-        }
-        chip("弯道", NavStyle.AMBER) {
-            MapFeeder.setCurve(!MapFeeder.curve)
-            Toast.makeText(this, if (MapFeeder.curve) "弯道上色：开" else "弯道上色：关", Toast.LENGTH_SHORT).show()
-        }
-        chip("清爽") {
-            MapFeeder.setClean(!MapFeeder.clean)
-            Toast.makeText(this, if (MapFeeder.clean) "清爽模式：开" else "清爽模式：关", Toast.LENGTH_SHORT).show()
-        }
         if (mode == MODE_DEMO) {
+            styleBtn = chip("风格") { showStylePicker() }
+            modeBtn = chip("小地图", NavStyle.CYAN) {
+                MapFeeder.setEnabled(!MapFeeder.enabled)
+                refreshUi()
+            }
+            nightBtn = chip("日/夜") {
+                val next = if (MapFeeder.nightNow) MapFeeder.NIGHT_OFF else MapFeeder.NIGHT_ON
+                MapFeeder.setNightMode(next)
+                refreshUi()
+            }
+            chip("弯道", NavStyle.AMBER) {
+                MapFeeder.setCurve(!MapFeeder.curve)
+                Toast.makeText(this, if (MapFeeder.curve) "弯道上色：开" else "弯道上色：关", Toast.LENGTH_SHORT).show()
+            }
+            chip("清爽") {
+                MapFeeder.setClean(!MapFeeder.clean)
+                Toast.makeText(this, if (MapFeeder.clean) "清爽模式：开" else "清爽模式：关", Toast.LENGTH_SHORT).show()
+            }
             chip("巡航/导航", NavStyle.CYAN) {
                 LocalHudBus.onCommand(if (LocalHudBus.cruiseOn) "#z,0" else "#z,1")
                 refreshUi()
@@ -314,10 +314,10 @@ class StandaloneHudActivity : AppCompatActivity() {
     }
 
     private fun refreshUi() {
-        styleBtn.text = MapFeeder.themeName()
-        modeBtn.text = if (MapFeeder.enabled) "小地图" else "大箭头"
-        modeBtn.setTextColor(if (MapFeeder.enabled) NavStyle.CYAN else NavStyle.AMBER)
-        nightBtn.text = if (MapFeeder.nightNow) "夜间" else "白天"
+        styleBtn?.text = MapFeeder.themeName()
+        modeBtn?.text = if (MapFeeder.enabled) "小地图" else "大箭头"
+        modeBtn?.setTextColor(if (MapFeeder.enabled) NavStyle.CYAN else NavStyle.AMBER)
+        nightBtn?.text = if (MapFeeder.nightNow) "夜间" else "白天"
         muteBtn?.text = if (muted) "静音" else "播报"
     }
 
