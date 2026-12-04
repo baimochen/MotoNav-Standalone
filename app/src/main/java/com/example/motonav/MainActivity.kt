@@ -1409,6 +1409,11 @@ class MainActivity : AppCompatActivity() {
                 RemotePushServer.setAutoNav(this, on)
             }))
         card.addView(divider())
+        card.addView(settingRow("苹果链接坐标纠偏", "若苹果地图投送后落点偏几百米，可切换 WGS84→GCJ02",
+            toggle({ RemotePushServer.appleWgs84 }) { on ->
+                RemotePushServer.setAppleWgs84(this, on)
+            }))
+        card.addView(divider())
 
         val epLabel = label("", 12f, CYAN).apply { setPadding(0, dp(4), 0, dp(2)); setTextIsSelectable(true) }
         val statLabel = label("", 11.5f, SUB).apply { setPadding(0, dp(2), 0, dp(8)) }

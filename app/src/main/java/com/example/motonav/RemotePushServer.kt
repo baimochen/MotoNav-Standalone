@@ -33,6 +33,7 @@ object RemotePushServer {
     private const val K_PORT = "remote_push_port"
     private const val K_TOKEN = "remote_push_token"
     private const val K_AUTO_NAV = "remote_push_autonav"
+    private const val K_APPLE_WGS = "remote_push_apple_wgs"
     private const val CH_PUSH = "motonav_remote_push"
     private const val NOTIFY_PUSH_ID = 202
 
@@ -43,6 +44,8 @@ object RemotePushServer {
     @Volatile var token = ""
         private set
     @Volatile var autoNav = false
+        private set
+    @Volatile var appleWgs84 = false
         private set
 
     @Volatile var running = false
@@ -71,9 +74,13 @@ object RemotePushServer {
         port = sp.getInt(K_PORT, 8765).coerceIn(1024, 65535)
         token = sp.getString(K_TOKEN, "").orEmpty().trim()
         autoNav = sp.getBoolean(K_AUTO_NAV, false)
+        appleWgs84 = sp.getBoolean(K_APPLE_WGS, false)
     }
 
-    fun saveConfig(context: Context, on: Boolean, newPort: Int, newToken: String, autoStart: Boolean) {
+    fun saveConfig(
+        context: Context, on: Boolean, newPort: Int, newToken: String,
+        autoStart: Boolean, appleIsWgs84: Boolean = appleWgs84
+    ) {
         val c = context.applicationContext
         val p = newPort.coerceIn(1024, 65535)
         val tk = newToken.trim()
@@ -82,20 +89,26 @@ object RemotePushServer {
             .putInt(K_PORT, p)
             .putString(K_TOKEN, tk)
             .putBoolean(K_AUTO_NAV, autoStart)
+            .putBoolean(K_APPLE_WGS, appleIsWgs84)
             .apply()
         enabled = on
         port = p
         token = tk
         autoNav = autoStart
+        appleWgs84 = appleIsWgs84
         restart(c)
     }
 
     fun setEnabled(context: Context, on: Boolean) {
-        saveConfig(context, on, port, token, autoNav)
+        saveConfig(context, on, port, token, autoNav, appleWgs84)
     }
 
     fun setAutoNav(context: Context, autoStart: Boolean) {
-        saveConfig(context, enabled, port, token, autoStart)
+        saveConfig(context, enabled, port, token, autoStart, appleWgs84)
+    }
+
+    fun setAppleWgs84(context: Context, wgs: Boolean) {
+        saveConfig(context, enabled, port, token, autoNav, wgs)
     }
 
     @Synchronized
@@ -414,17 +427,23 @@ object RemotePushServer {
         if (AmapShare.findUrl(text) != null) {
             return PushReq(shareText = text, name = "高德分享路线", token = tk, autoNavOverride = autoOverride)
         }
-        // 2. Apple Maps URL (e.g. https://maps.apple.com/?ll=39.9087,116.3975&q=xxx) -> WGS-84
+        // 2. Apple Maps URL:
+        //    - https://maps.apple.com/place?address=...&coordinate=41.265189,80.243512&name=...
+        //    - https://maps.apple.com/?ll=39.9087,116.3975&q=...
         if ("maps.apple.com" in text.lowercase()) {
-            val llMatch = Regex("""(?:ll|sll)=([-+]?\d+(?:\.\d+)?),([-+]?\d+(?:\.\d+)?)""").find(text)
+            val llMatch = Regex("""(?:coordinate|ll|sll)=([-+]?\d+(?:\.\d+)?),([-+]?\d+(?:\.\d+)?)""").find(text)
             if (llMatch != null) {
-                val wLat = llMatch.groupValues[1].toDoubleOrNull()
-                val wLng = llMatch.groupValues[2].toDoubleOrNull()
-                if (wLat != null && wLng != null) {
-                    val gcj = MapGeo.wgsToGcj(wLat, wLng)
-                    val qMatch = Regex("""[?&]q=([^&\s]+)""").find(text)
-                    val decodedName = qMatch?.let { decodeUrl(it.groupValues[1]) }?.ifBlank { null } ?: "苹果地图位置"
-                    return PushReq(name = decodedName, lat = gcj[0], lng = gcj[1], token = tk, autoNavOverride = autoOverride)
+                val rawLat = llMatch.groupValues[1].toDoubleOrNull()
+                val rawLng = llMatch.groupValues[2].toDoubleOrNull()
+                if (rawLat != null && rawLng != null) {
+                    val coords = if (appleWgs84) MapGeo.wgsToGcj(rawLat, rawLng) else doubleArrayOf(rawLat, rawLng)
+                    val nameMatch = Regex("""[?&]name=([^&\s]+)""").find(text)
+                        ?: Regex("""[?&]q=([^&\s]+)""").find(text)
+                    val addrMatch = Regex("""[?&]address=([^&\s]+)""").find(text)
+                    val decodedAddr = addrMatch?.let { decodeUrl(it.groupValues[1]) }?.trim().orEmpty()
+                    val decodedName = nameMatch?.let { decodeUrl(it.groupValues[1]) }?.trim()
+                        ?.ifBlank { null } ?: decodedAddr.ifBlank { "苹果地图位置" }
+                    return PushReq(name = decodedName, addr = decodedAddr, lat = coords[0], lng = coords[1], token = tk, autoNavOverride = autoOverride)
                 }
             }
         }

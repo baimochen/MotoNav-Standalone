@@ -279,8 +279,16 @@ class RoutePlanActivity : AppCompatActivity() {
         val seq = ++importSeq
         if (sheet.visibility == View.VISIBLE) toSearchMode()
         hideKeyboard()
-        showMessage("正在读取高德分享的路线…")
+        showMessage("正在读取高德分享…")
         Thread {
+            val poi = try { AmapShare.tryLoadPoi(text) } catch (_: Throwable) { null }
+            if (poi != null) {
+                runOnUiThread {
+                    if (seq != importSeq || isFinishing) return@runOnUiThread
+                    chooseDest(poi.name, poi.addr, poi.lat, poi.lng)
+                }
+                return@Thread
+            }
             val res = try { Result.success(AmapShare.load(text)) } catch (e: Throwable) { Result.failure(e) }
             runOnUiThread {
                 if (seq != importSeq || isFinishing) return@runOnUiThread

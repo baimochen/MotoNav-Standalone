@@ -60,10 +60,41 @@ object AmapShare {
         val total: Double get() = if (cum.isEmpty()) 0.0 else cum[cum.size - 1]
     }
 
+    class Poi(val id: String, val lat: Double, val lng: Double, val name: String, val addr: String)
+
     /** 分享文字里有没有高德链接 */
     fun findUrl(text: String?): String? {
         if (text.isNullOrBlank()) return null
         return Regex("""https?://[A-Za-z0-9.\-]*amap\.com/[^\s，。、"'<>）)]+""").find(text)?.value
+    }
+
+    /** 尝试把高德地点分享（如 wb.amap.com/?p=id,lat,lng,name,addr）直接解析为单个 POI；不是地点分享返回 null */
+    fun tryLoadPoi(text: String): Poi? {
+        var url = findUrl(text) ?: return null
+        repeat(6) {
+            parsePoiUrl(url)?.let { return it }
+            val (loc, body) = try { get(url, follow = false) } catch (_: Throwable) { return null }
+            if (loc != null) {
+                url = URL(URL(url), loc).toString()
+                return@repeat
+            }
+            parsePoiUrl(body)?.let { return it }
+            return null
+        }
+        return parsePoiUrl(url)
+    }
+
+    private fun parsePoiUrl(raw: String): Poi? {
+        val m = Regex("""[?&]p=([^&"'\s<>]+)""").find(raw) ?: return null
+        val decoded = fullDecode(m.groupValues[1])
+        val parts = decoded.split(',')
+        if (parts.size < 4) return null
+        val lat = parts[1].toDoubleOrNull() ?: return null
+        val lng = parts[2].toDoubleOrNull() ?: return null
+        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return null
+        val name = parts[3].trim().ifBlank { "高德分享地点" }
+        val addr = parts.drop(4).joinToString(",").trim()
+        return Poi(parts[0], lat, lng, name, addr)
     }
 
     /** 在后台线程里调用：读出分享的路线；失败时抛出带中文说明的异常 */
