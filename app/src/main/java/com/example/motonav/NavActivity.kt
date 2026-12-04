@@ -132,7 +132,7 @@ class NavActivity : AppCompatActivity() {
         // 顶部一条渐暗，让卡片和地图分开
         root.addView(View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#990E0A14"), Color.TRANSPARENT))
+                intArrayOf(S.SCRIM, Color.TRANSPARENT))
         }, FrameLayout.LayoutParams(-1, dp(150)))
 
         buildTurnCard()
@@ -325,7 +325,7 @@ class NavActivity : AppCompatActivity() {
             elevation = S.dp(this@NavActivity, 8f)
         }
         camDist = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 12f; typeface = S.BOLD; gravity = Gravity.CENTER
+            setTextColor(S.TEXT); textSize = 12f; typeface = S.BOLD; gravity = Gravity.CENTER
             background = S.round(this@NavActivity, S.CARD, 9f); setPadding(dp(6), dp(1), dp(6), dp(1))
         }
         camBox.addView(camSign, LinearLayout.LayoutParams(dp(54), dp(54)))
@@ -333,7 +333,7 @@ class NavActivity : AppCompatActivity() {
         sideCol.addView(camBox, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
         // v3.1 前方红绿灯
         lightChip = TextView(this).apply {
-            textSize = 12f; typeface = S.BOLD; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            textSize = 12f; typeface = S.BOLD; setTextColor(S.TEXT); gravity = Gravity.CENTER
             background = S.round(this@NavActivity, S.CARD, 12f, S.STROKE)
             setPadding(dp(8), dp(4), dp(8), dp(4)); visibility = View.GONE
         }

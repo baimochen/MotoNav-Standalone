@@ -169,8 +169,9 @@ class RoutePlanActivity : AppCompatActivity() {
         setupMap()
 
         scrim = View(this).apply {
+            val topScrim = if (S.isNight) Color.parseColor("#E60E0A14") else Color.parseColor("#E6F4F6FA")
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#E60E0A14"), Color.TRANSPARENT))
+                intArrayOf(topScrim, Color.TRANSPARENT))
         }
         root.addView(scrim, FrameLayout.LayoutParams(-1, dp(90)))
 
@@ -397,7 +398,7 @@ class RoutePlanActivity : AppCompatActivity() {
         val path = Path()
         path.addCircle(cx, cy, r, Path.Direction.CW)
         path.moveTo(cx - r * 0.62f, cy + r * 0.78f); path.lineTo(cx, h - dp(2).toFloat()); path.lineTo(cx + r * 0.62f, cy + r * 0.78f); path.close()
-        p.color = Color.parseColor("#990E0A14"); p.style = Paint.Style.STROKE; p.strokeWidth = dp(3).toFloat()
+        p.color = S.SCRIM; p.style = Paint.Style.STROKE; p.strokeWidth = dp(3).toFloat()
         c.drawPath(path, p)
         p.style = Paint.Style.FILL; p.color = S.PINK; c.drawPath(path, p)
         p.color = Color.WHITE; c.drawCircle(cx, cy, r * 0.4f, p)
@@ -721,7 +722,7 @@ class RoutePlanActivity : AppCompatActivity() {
 
     private fun styleChips() {
         for ((c, on) in listOf(hwChip to avoidHighway, emuChip to emulate)) {
-            c.background = S.round(this, if (on) Color.parseColor("#33FF4FB4") else S.CARD2, 16f, if (on) S.PINK else S.STROKE)
+            c.background = S.round(this, if (on) S.TINT_PINK else S.CARD2, 16f, if (on) S.PINK else S.STROKE)
             c.setTextColor(if (on) S.PINK else S.SUB)
         }
         emuChip.text = if (emulate) "模拟 ✓" else "模拟"

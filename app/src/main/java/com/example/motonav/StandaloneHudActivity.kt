@@ -362,7 +362,7 @@ class StandaloneHudActivity : AppCompatActivity() {
         }
 
         val scroll = ScrollView(this).apply { addView(box) }
-        dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        dlg = AlertDialog.Builder(this, NavStyle.dialogTheme())
             .setTitle("导航菜单")
             .setView(scroll)
             .create()
@@ -484,7 +484,7 @@ class StandaloneHudActivity : AppCompatActivity() {
         val ids = MapFeeder.THEME_ORDER
         val labels = ids.map { "${MapFeeder.themeName(it)} — ${MapFeeder.themeDesc(it).take(16)}" }.toTypedArray()
         val curIdx = ids.indexOf(MapFeeder.theme).coerceAtLeast(0)
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        AlertDialog.Builder(this, NavStyle.dialogTheme())
             .setTitle("选择导航风格（12 种）")
             .setSingleChoiceItems(labels, curIdx) { dlg, which ->
                 MapFeeder.setTheme(ids[which])

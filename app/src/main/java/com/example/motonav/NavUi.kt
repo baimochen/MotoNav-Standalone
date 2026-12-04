@@ -25,19 +25,109 @@ import kotlin.math.sin
  * - LaneView：车道指示
  */
 object NavStyle {
-    val BG = Color.parseColor("#0E0A14")
-    val CARD = Color.parseColor("#F21A1424")        // 浮在地图上的卡片（略透明）
-    val CARD_SOLID = Color.parseColor("#1A1424")
-    val CARD2 = Color.parseColor("#251C33")
-    val STROKE = Color.parseColor("#3A2E4C")
-    val TEXT = Color.parseColor("#F3EEF8")
-    val SUB = Color.parseColor("#A79DB6")
-    val PINK = Color.parseColor("#FF4FB4")
-    val PURPLE = Color.parseColor("#8E5CFF")
-    val CYAN = Color.parseColor("#43E1F0")
-    val AMBER = Color.parseColor("#FFB547")
-    val RED = Color.parseColor("#FF4D5E")
-    val GREEN = Color.parseColor("#3DDC84")
+    var isNight: Boolean = true
+        private set
+
+    var BG = Color.parseColor("#0E0A14")
+        private set
+    var CARD = Color.parseColor("#F21A1424")        // 浮在地图上的卡片（略透明）
+        private set
+    var CARD_SOLID = Color.parseColor("#1A1424")
+        private set
+    var CARD2 = Color.parseColor("#251C33")
+        private set
+    var STROKE = Color.parseColor("#3A2E4C")
+        private set
+    var TEXT = Color.parseColor("#F3EEF8")
+        private set
+    var SUB = Color.parseColor("#A79DB6")
+        private set
+    var PINK = Color.parseColor("#FF4FB4")
+        private set
+    var PURPLE = Color.parseColor("#8E5CFF")
+        private set
+    var CYAN = Color.parseColor("#43E1F0")
+        private set
+    var AMBER = Color.parseColor("#FFB547")
+        private set
+    var RED = Color.parseColor("#FF4D5E")
+        private set
+    var GREEN = Color.parseColor("#3DDC84")
+        private set
+    var CHIP_SEL = Color.parseColor("#2A1830")
+        private set
+    var TINT_PINK = Color.parseColor("#33FF4FB4")
+        private set
+    var SCRIM = Color.parseColor("#990E0A14")
+        private set
+
+    fun syncDayNight(night: Boolean) {
+        isNight = night
+        if (night) {
+            BG = Color.parseColor("#0E0A14")
+            CARD = Color.parseColor("#F21A1424")
+            CARD_SOLID = Color.parseColor("#1A1424")
+            CARD2 = Color.parseColor("#251C33")
+            STROKE = Color.parseColor("#3A2E4C")
+            TEXT = Color.parseColor("#F3EEF8")
+            SUB = Color.parseColor("#A79DB6")
+            PINK = Color.parseColor("#FF4FB4")
+            PURPLE = Color.parseColor("#8E5CFF")
+            CYAN = Color.parseColor("#43E1F0")
+            AMBER = Color.parseColor("#FFB547")
+            RED = Color.parseColor("#FF4D5E")
+            GREEN = Color.parseColor("#3DDC84")
+            CHIP_SEL = Color.parseColor("#2A1830")
+            TINT_PINK = Color.parseColor("#33FF4FB4")
+            SCRIM = Color.parseColor("#990E0A14")
+        } else {
+            BG = Color.parseColor("#F4F6FA")
+            CARD = Color.parseColor("#F2FFFFFF")
+            CARD_SOLID = Color.parseColor("#FFFFFF")
+            CARD2 = Color.parseColor("#E9EEF6")
+            STROKE = Color.parseColor("#D2DCE9")
+            TEXT = Color.parseColor("#141824")
+            SUB = Color.parseColor("#5E677D")
+            PINK = Color.parseColor("#E62E8A")
+            PURPLE = Color.parseColor("#6B3EE8")
+            CYAN = Color.parseColor("#0891B2")
+            AMBER = Color.parseColor("#D97706")
+            RED = Color.parseColor("#DC2626")
+            GREEN = Color.parseColor("#16A34A")
+            CHIP_SEL = Color.parseColor("#FCE7F3")
+            TINT_PINK = Color.parseColor("#22E62E8A")
+            SCRIM = Color.parseColor("#99F4F6FA")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun dialogTheme(): Int = if (isNight) {
+        android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK
+    } else {
+        android.app.AlertDialog.THEME_DEVICE_DEFAULT_LIGHT
+    }
+
+    @Suppress("DEPRECATION")
+    fun applySystemBars(window: android.view.Window, useThemeColors: Boolean = true) {
+        val barColor = if (useThemeColors) BG else Color.BLACK
+        val lightIcons = useThemeColors && !isNight
+        try {
+            window.statusBarColor = barColor
+            window.navigationBarColor = barColor
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val ctrl = window.insetsController ?: return
+                val flags = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                ctrl.setSystemBarsAppearance(if (lightIcons) flags else 0, flags)
+            } else {
+                val v = window.decorView
+                var vis = v.systemUiVisibility
+                val light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                vis = if (lightIcons) (vis or light) else (vis and light.inv())
+                v.systemUiVisibility = vis
+            }
+        } catch (_: Throwable) {}
+    }
 
     val NUM: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     val BOLD: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
@@ -209,9 +299,17 @@ class LaneView(ctx: Context) : View(ctx) {
             val rec = fr in 0..14
             val x = i * (cw + gap)
             r.set(x, 0f, x + cw, h)
-            box.color = if (rec) Color.parseColor("#33FFFFFF") else Color.parseColor("#14FFFFFF")
+            box.color = if (NavStyle.isNight) {
+                if (rec) Color.parseColor("#33FFFFFF") else Color.parseColor("#14FFFFFF")
+            } else {
+                if (rec) Color.parseColor("#260891B2") else Color.parseColor("#12141824")
+            }
             c.drawRoundRect(r, h * 0.18f, h * 0.18f, box)
-            val col = if (rec) Color.WHITE else Color.parseColor("#66FFFFFF")
+            val col = if (NavStyle.isNight) {
+                if (rec) Color.WHITE else Color.parseColor("#66FFFFFF")
+            } else {
+                if (rec) Color.parseColor("#141824") else Color.parseColor("#55141824")
+            }
             glyph(c, x + cw / 2, h, cw, flags(if (bg in 0..14) bg else 0), col)
         }
     }

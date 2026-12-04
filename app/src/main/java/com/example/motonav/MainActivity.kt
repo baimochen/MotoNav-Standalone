@@ -154,18 +154,20 @@ import androidx.appcompat.app.AppCompatActivity
 const val APP_VERSION = "v8.3.19"
 
 class MainActivity : AppCompatActivity() {
-    // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
-    private val BG = Color.parseColor("#0E0A14")
-    private val CARD = Color.parseColor("#1A1424")
-    private val STROKE = Color.parseColor("#2C2338")
-    private val TEXT = Color.parseColor("#F3EEF8")
-    private val SUB = Color.parseColor("#9D93AB")
-    private val PINK = Color.parseColor("#FF4FB4")
-    private val PURPLE = Color.parseColor("#8E5CFF")
-    private val CYAN = Color.parseColor("#43E1F0")
-    private val GREEN = Color.parseColor("#3DDC84")
-    private val AMBER = Color.parseColor("#FFB547")
-    private val RED = Color.parseColor("#FF5A6A")
+    // ---------------- 配色（跟随昼夜配色切换：白天亮色高对比 / 夜间黑粉赛博） ----------------
+    private val BG get() = NavStyle.BG
+    private val CARD get() = NavStyle.CARD_SOLID
+    private val CARD2 get() = NavStyle.CARD2
+    private val STROKE get() = NavStyle.STROKE
+    private val TEXT get() = NavStyle.TEXT
+    private val SUB get() = NavStyle.SUB
+    private val PINK get() = NavStyle.PINK
+    private val PURPLE get() = NavStyle.PURPLE
+    private val CYAN get() = NavStyle.CYAN
+    private val GREEN get() = NavStyle.GREEN
+    private val AMBER get() = NavStyle.AMBER
+    private val RED get() = NavStyle.RED
+    private var appliedNight = true
 
     private val handler = Handler(Looper.getMainLooper())
     private val refreshers = ArrayList<() -> Unit>()       // 每 0.2 秒刷新一次的界面元素
@@ -192,9 +194,8 @@ class MainActivity : AppCompatActivity() {
         NaviVoice.load(this)                           // v3.8 导航语音设置
         RemotePushServer.load(this)
         WifiConnector.load(this)
+        appliedNight = MapFeeder.nightNow
 
-        window.statusBarColor = BG
-        window.navigationBarColor = BG
         supportActionBar?.hide()                       // 不要系统自带的标题栏
 
         val pageHost = FrameLayout(this).apply { setBackgroundColor(BG) }
@@ -227,7 +228,6 @@ class MainActivity : AppCompatActivity() {
         dashCol.addView(activeResumeCard())
         dashCol.addView(cruiseCard())
         dashCol.addView(quickStyleCard())
-        dashCol.addView(wifiCard())
 
         // Tab 1: 导航（搜地点 + 粘贴高德分享 + 最近去过）
         val (navScroll, navCol) = makeTabScroll()
@@ -258,10 +258,12 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BG)
         }
+        val initialTab = savedInstanceState?.getInt("active_tab", 0) ?: 0
         shell.addView(pageHost, LinearLayout.LayoutParams(-1, 0, 1f))
-        shell.addView(buildBottomBar(tabs))
+        shell.addView(buildBottomBar(tabs, initialTab))
 
         setContentView(WatchViewport.wrapContent(this, shell))
+        NavStyle.applySystemBars(window, !WatchViewport.isBoxed(this))
 
         // 权限已经给过：打开 App 就自动启动后台服务；同时按需启动局域网投送监听
         if (hasPermissions()) NavService.start(this)
@@ -273,9 +275,27 @@ class MainActivity : AppCompatActivity() {
             handler.postDelayed({ requestPermissions(CallWatcher.PERMS, 7) }, 800)
         // v6.5 仅当首次安装且高德 key 未填时弹出提示；也可先点「离线演示」直接体验 12 种风格
         if (savedInstanceState == null && !Keys.hasAmap(this)) handler.post { showKeyDialog(first = true) }
-        if (savedInstanceState == null && WifiConnector.autoConnectOnLaunch && WifiConnector.presetSsid.isNotBlank()) {
-            handler.postDelayed({ WifiConnector.connectPreset(this, manual = false) }, 350L)
+        if (savedInstanceState == null) {
+            if (WifiConnector.autoConnectOnLaunch && WifiConnector.presetSsid.isNotBlank()) {
+                handler.postDelayed({ WifiConnector.connectPreset(this, manual = false) }, 350L)
+                handler.postDelayed({
+                    if (!isFinishing && Keys.hasAmap(this) && !WifiConnector.status(this, force = true).matchesPreset) {
+                        showStartupWifiDialog()
+                    }
+                }, 2200L)
+            } else {
+                handler.postDelayed({
+                    if (!isFinishing && Keys.hasAmap(this) && !WifiConnector.status(this, force = true).matchesPreset) {
+                        showStartupWifiDialog()
+                    }
+                }, 650L)
+            }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("active_tab", activeTab)
     }
 
     // ================= 页面各部分 =================
@@ -290,7 +310,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(PINK)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC)
             letterSpacing = 0.04f
-            setShadowLayer(dpf(8f), 0f, 0f, CYAN)
+            if (NavStyle.isNight) setShadowLayer(dpf(8f), 0f, 0f, CYAN)
         })
         addView(TextView(context).apply {
             text = "单机码表 · 410×502 · App $APP_VERSION"
@@ -339,7 +359,11 @@ class MainActivity : AppCompatActivity() {
             setSingleLine(true)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setPadding(dp(16), 0, dp(16), 0)
-            background = GradientDrawable().apply { setColor(BG); cornerRadius = dpf(14f) }
+            background = GradientDrawable().apply {
+                setColor(BG)
+                cornerRadius = dpf(14f)
+                if (!NavStyle.isNight) setStroke(dp(1), STROKE)
+            }
         }
         searchInput = input
         val go = pillButton("搜索", PINK) { homeSearchNow() }.apply { textSize = 16f }
@@ -487,7 +511,7 @@ class MainActivity : AppCompatActivity() {
         val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val t = try { cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() } catch (_: Exception) { null }
         if (AmapShare.findUrl(t) == null) {
-            android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
                 .setMessage("剪贴板里没有高德的分享链接。\n\n在高德 App 里规划好路线 → 分享 → 复制链接（或直接分享给 MotoNav），再回来点这里。")
                 .setPositiveButton("知道了", null).show()
             return
@@ -532,7 +556,7 @@ class MainActivity : AppCompatActivity() {
         refreshers += {
             val on = NaviBridge.cruising
             cruise.text = if (on) "结束" else "开始"
-            (cruise.background as? GradientDrawable)?.setColor(if (on) Color.parseColor("#2A7F88") else Color.parseColor("#36B8C6"))
+            (cruise.background as? GradientDrawable)?.setColor(if (on) RED else CYAN)
         }
         return wrapMargin(card)
     }
@@ -643,9 +667,16 @@ class MainActivity : AppCompatActivity() {
             if (shownTheme != MapFeeder.theme) { shownTheme = MapFeeder.theme; setThemeImage(thumb, shownTheme) }
         }
         // v2.8 夜间配色
-        card.addView(subhead("夜间配色"))
+        card.addView(subhead("昼夜配色"))
         card.addView(segmented(listOf(MapFeeder.NIGHT_AUTO to "自动", MapFeeder.NIGHT_OFF to "白天", MapFeeder.NIGHT_ON to "夜间"),
-            { MapFeeder.nightMode }) { MapFeeder.setNightMode(it) })
+            { MapFeeder.nightMode }) {
+            MapFeeder.setNightMode(it)
+            if (appliedNight != MapFeeder.nightNow) {
+                recreate()
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
+        })
         val nightSub = note("")
         card.addView(nightSub)
         refreshers += {
@@ -741,7 +772,7 @@ class MainActivity : AppCompatActivity() {
         sys.addView(settingRow("语音引擎", null, textLink("更换") {
             val list = NaviVoice.engines()
             if (list.isEmpty()) { toast("手机上没找到语音引擎，请先到应用商店安装一个"); return@textLink }
-            android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
                 .setTitle("选择语音引擎")
                 .setItems(list.map { it.second }.toTypedArray()) { _, i -> NaviVoice.setEngine(list[i].first) { toast("已切换：${list[i].second}") } }
                 .show()
@@ -752,7 +783,7 @@ class MainActivity : AppCompatActivity() {
             val vs = NaviVoice.zhVoices()
             if (vs.isEmpty()) { toast("这个引擎里没有中文声音（或还在准备中），换个引擎试试"); return@textLink }
             val names = arrayOf("引擎默认") + vs.map { NaviVoice.voiceLabel(it) }.toTypedArray()
-            android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
                 .setTitle("选择声音（${vs.size} 个中文声音）")
                 .setItems(names) { _, i -> NaviVoice.setVoice(if (i == 0) "" else vs[i - 1].name); NaviVoice.test() }
                 .show()
@@ -819,7 +850,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showThemePicker() {
-        val dlg = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+        val dlg = android.app.Dialog(this, if (NavStyle.isNight) android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BG)
@@ -838,7 +869,7 @@ class MainActivity : AppCompatActivity() {
         val cards = HashMap<Int, LinearLayout>()
         fun styleCard(c: LinearLayout, selected: Boolean) {
             c.background = GradientDrawable().apply {
-                setColor(if (selected) Color.parseColor("#2A1830") else CARD)
+                setColor(if (selected) NavStyle.CHIP_SEL else CARD)
                 cornerRadius = dpf(18f)
                 setStroke(if (selected) dp(2) else dp(1), if (selected) PINK else STROKE)
             }
@@ -920,7 +951,7 @@ class MainActivity : AppCompatActivity() {
     private fun screenSection(card: LinearLayout) {
         val bootSub = label("", 12f, SUB)
         card.addView(settingRow("开机动画 · 摩托车品牌", null, textLink("选择") {
-            android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
                 .setTitle("选择圆屏开机品牌")
                 .setSingleChoiceItems(BootBrand.labels, BootBrand.selected) { dialog, which ->
                     BootBrand.select(which)
@@ -1010,7 +1041,7 @@ class MainActivity : AppCompatActivity() {
             "圆屏只听配对过的手机。加新手机：重启圆屏，2 分钟内连接并输入配对码",
             textLink("忘掉其他手机") {
                 if (!BleLink.verified) { toast("先连上圆屏并通过验证再点"); return@textLink }
-                android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
                     .setTitle("让圆屏忘掉其他手机？")
                     .setMessage("除了现在连着的这台，圆屏记住的其他手机都会被忘掉，它们以后要重新配对。\n\n手机丢了、换了手机时用新手机点一下。")
                     .setPositiveButton("忘掉") { _, _ -> BleLink.forgetOthers(); toast("已让圆屏忘掉其他手机") }
@@ -1212,7 +1243,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(tdtIn, lpMatch(top = 6, bottom = 6))
 
 
-        android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
             .setTitle(if (first) "填写地图 key" else "Key 设置")
             .setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton(if (first) "稍后再填" else "取消", null)
@@ -1222,7 +1253,7 @@ class MainActivity : AppCompatActivity() {
                 val needRestart = Keys.save(this, a, t)
                 MapFeeder.onKeysChanged()
                 if (needRestart && Keys.hasAmap(this)) {
-                    android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                    android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
                         .setTitle("高德 key 已保存")
                         .setMessage("要重新打开一次 App，导航、搜索才会用上新的 key。")
                         .setPositiveButton("现在重启") { _, _ -> Keys.restartApp(this) }
@@ -1262,7 +1293,7 @@ class MainActivity : AppCompatActivity() {
 
     private var activeTab = 0
 
-    private fun buildBottomBar(tabs: Array<ScrollView>): View {
+    private fun buildBottomBar(tabs: Array<ScrollView>, initialTab: Int = 0): View {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1296,7 +1327,7 @@ class MainActivity : AppCompatActivity() {
                 labels[i].setTextColor(if (sel) TEXT else SUB)
                 labels[i].typeface = if (sel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 views[i].background = if (sel) GradientDrawable().apply {
-                    setColor(Color.parseColor("#251C33"))
+                    setColor(CARD2)
                     cornerRadius = dpf(12f)
                 } else null
             }
@@ -1315,7 +1346,7 @@ class MainActivity : AppCompatActivity() {
             views += col; icons += iv; labels += tv
             bar.addView(col, LinearLayout.LayoutParams(0, -1, 1f))
         }
-        select(0)
+        select(initialTab.coerceIn(0, tabs.lastIndex))
         return wrap
     }
 
@@ -1364,6 +1395,11 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
         ctl.addView(segmented(listOf(0 to "白天", 1 to "夜间"), { if (MapFeeder.nightNow) 1 else 0 }) {
             MapFeeder.setNightMode(if (it == 1) MapFeeder.NIGHT_ON else MapFeeder.NIGHT_OFF)
+            if (appliedNight != MapFeeder.nightNow) {
+                recreate()
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(ctl)
 
@@ -1375,92 +1411,98 @@ class MainActivity : AppCompatActivity() {
         return wrapMargin(card)
     }
 
-    /** 首页 Wi-Fi 状态卡片：显示当前 Wi-Fi 连接状态与预设 Wi-Fi；未连/连到别的 Wi-Fi 时提供一键连接按钮 */
-    private fun wifiCard(): View {
-        val card = card()
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    /** 打开软件时若未连接或连着别的 Wi-Fi，弹窗显示当前 Wi-Fi 状态与预设 Wi-Fi，并提供切换按钮 */
+    private fun showStartupWifiDialog() {
+        if (isFinishing || isDestroyed) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(8))
+        }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val dot = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SUB) } }
-        top.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(10) })
+        topRow.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(10) })
+        val curLabel = label("", 15f, TEXT, bold = true)
+        topRow.addView(curLabel, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(topRow)
 
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val stateLabel = label("Wi-Fi 检测中…", 14f, TEXT, bold = true).apply {
-            isSingleLine = true
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        val presetLabel = label("", 11.5f, SUB).apply {
-            isSingleLine = true
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setOnClickListener { showWifiConfigDialog() }
-        }
-        col.addView(stateLabel)
-        col.addView(presetLabel)
-        top.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(textLink("配置 ›") { showWifiConfigDialog() })
-        card.addView(top)
+        val presetLabel = label("", 13f, SUB).apply { setPadding(0, dp(8), 0, 0) }
+        box.addView(presetLabel)
 
-        val noteLabel = label("", 11.5f, AMBER).apply {
-            setPadding(0, dp(4), 0, 0)
-            maxLines = 2
+        val noteLabel = label("", 12f, AMBER).apply {
+            setPadding(0, dp(8), 0, 0)
             visibility = View.GONE
         }
-        card.addView(noteLabel)
+        box.addView(noteLabel)
 
-        val actionBtn = pillButton("", CYAN) {
-            val st = WifiConnector.status(this, force = true)
-            if (st.presetSsid.isBlank()) {
-                showWifiConfigDialog()
-            } else if (!st.matchesPreset) {
-                WifiConnector.connectPreset(this, manual = true)
-            }
+        val stInit = WifiConnector.status(this, force = true)
+        val hasPreset = stInit.presetSsid.isNotBlank()
+        val builder = android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
+            .setTitle("Wi-Fi 连接状态")
+            .setView(box)
+
+        if (hasPreset) {
+            builder.setNegativeButton("暂不切换", null)
+            val actionText = if (stInit.connected) "切换到「${stInit.presetSsid}」" else "连接「${stInit.presetSsid}」"
+            builder.setPositiveButton(actionText, null)
+        } else {
+            builder.setPositiveButton("知道了", null)
         }
-        card.addView(actionBtn, LinearLayout.LayoutParams(-1, dp(36)).apply { topMargin = dp(6) })
 
-        refreshers += {
-            val st = WifiConnector.status(this)
-            val preset = st.presetSsid
-            val dotCol = when {
-                st.matchesPreset -> GREEN
-                !st.wifiEnabled || !st.connected -> RED
-                preset.isEmpty() -> CYAN
-                else -> AMBER
-            }
-            setDot(dot, dotCol)
-            stateLabel.text = when {
-                !st.wifiEnabled -> "Wi-Fi 未开启"
-                !st.connected -> "Wi-Fi 未连接"
-                st.unknownSsid -> "已连 Wi-Fi（需开定位看名称）"
-                st.matchesPreset -> "已连预设 · ${st.currentSsid}"
-                preset.isNotEmpty() -> "已连别的 Wi-Fi · ${st.currentSsid}"
-                else -> "Wi-Fi 已连接 · ${st.currentSsid}"
-            }
-            val modeTxt = if (WifiConnector.autoConnectOnLaunch) "启动自动" else "手动"
-            presetLabel.text = if (preset.isEmpty()) {
-                "预设 Wi-Fi：未设置（点此填写） · $modeTxt"
-            } else {
-                "预设 Wi-Fi：$preset · $modeTxt"
-            }
-
-            val note = WifiConnector.statusNote
-            noteLabel.text = note
-            noteLabel.setTextColor(if (st.matchesPreset) GREEN else AMBER)
-            noteLabel.visibility = if (note.isBlank() || st.matchesPreset) View.GONE else View.VISIBLE
-
-            if (st.matchesPreset) {
-                actionBtn.visibility = View.GONE
-            } else {
-                actionBtn.visibility = View.VISIBLE
-                val (txt, btnCol) = when {
-                    preset.isBlank() -> "设置预设 Wi-Fi" to PURPLE
-                    WifiConnector.connecting -> "正在连接「$preset」…" to STROKE
-                    !st.wifiEnabled -> "开启并连接「$preset」" to AMBER
-                    st.connected -> "切换到「$preset」" to AMBER
-                    else -> "连接「$preset」" to CYAN
+        val dlg = builder.create()
+        val syncDialog = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing) return
+                val st = WifiConnector.status(this@MainActivity, force = true)
+                setDot(dot, when {
+                    st.matchesPreset -> GREEN
+                    !st.wifiEnabled || !st.connected -> RED
+                    else -> AMBER
+                })
+                curLabel.text = when {
+                    !st.wifiEnabled -> "当前：Wi-Fi 未开启"
+                    !st.connected -> "当前：未连接任何 Wi-Fi"
+                    st.unknownSsid -> "当前：已连 Wi-Fi（未取到名称）"
+                    st.matchesPreset -> "当前：已连预设「${st.currentSsid}」"
+                    else -> "当前：已连别的 Wi-Fi「${st.currentSsid}」"
                 }
-                actionBtn.text = txt
-                (actionBtn.background as? GradientDrawable)?.setColor(btnCol)
+                presetLabel.text = if (st.presetSsid.isBlank()) {
+                    "预设 Wi-Fi：未设置（请前往「设置 → Wi-Fi 与自动连接」填写）"
+                } else {
+                    val mode = if (WifiConnector.autoConnectOnLaunch) "启动自动" else "手动连接"
+                    "预设 Wi-Fi：${st.presetSsid}（$mode）"
+                }
+                val note = WifiConnector.statusNote
+                noteLabel.text = note
+                noteLabel.setTextColor(if (st.matchesPreset) GREEN else AMBER)
+                noteLabel.visibility = if (note.isBlank() && !st.matchesPreset) View.GONE else if (note.isNotBlank()) View.VISIBLE else View.GONE
+
+                if (hasPreset) {
+                    val btn = dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                    if (st.matchesPreset) {
+                        btn?.text = "完成"
+                    } else if (WifiConnector.connecting) {
+                        btn?.text = "正在连接…"
+                    }
+                }
+                handler.postDelayed(this, 350L)
             }
         }
-        return wrapMargin(card)
+        dlg.setOnDismissListener { handler.removeCallbacks(syncDialog) }
+        dlg.show()
+        if (hasPreset) {
+            dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val st = WifiConnector.status(this, force = true)
+                if (st.matchesPreset) {
+                    dlg.dismiss()
+                } else {
+                    WifiConnector.connectPreset(this, manual = true)
+                }
+            }
+        }
+        syncDialog.run()
     }
 
     // ================= Wi-Fi 与启动自动连接设置 =================
@@ -1584,7 +1626,7 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
-        val dlg = android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        val dlg = android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
             .setTitle("预设 Wi-Fi 设置")
             .setView(box)
             .setNegativeButton("取消", null)
@@ -1710,7 +1752,7 @@ class MainActivity : AppCompatActivity() {
         }
         box.addView(tokIn, lpMatch(top = 4, bottom = 6))
 
-        android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
             .setTitle("远程投送配置")
             .setView(box)
             .setNegativeButton("取消", null)
@@ -1724,7 +1766,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showShortcutGuideDialog() {
-        android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        android.app.AlertDialog.Builder(this, NavStyle.dialogTheme())
             .setTitle("苹果快捷指令投送指南")
             .setMessage(RemotePushServer.shortcutGuideText())
             .setPositiveButton("复制投送 URL") { _, _ ->
@@ -1806,15 +1848,20 @@ class MainActivity : AppCompatActivity() {
         }
 
     private fun pillButton(t: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
+        val neutral = color == STROKE || color == BG || color == CARD2
         text = t
         textSize = 15f
-        setTextColor(Color.WHITE)
+        setTextColor(if (neutral) TEXT else Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
         includeFontPadding = false
         setPadding(dp(12), 0, dp(12), 0)               // v3.6 上下不留内边距，按钮高度由外面定，字不会被切掉
         minHeight = dp(40)
-        background = GradientDrawable().apply { setColor(color); cornerRadius = dpf(14f) }
+        background = GradientDrawable().apply {
+            setColor(if (!NavStyle.isNight && neutral) CARD2 else color)
+            cornerRadius = dpf(14f)
+            if (!NavStyle.isNight && neutral) setStroke(dp(1), STROKE)
+        }
         setOnClickListener { onClick() }
     }
 
@@ -1924,6 +1971,12 @@ class MainActivity : AppCompatActivity() {
     // ================= 刷新 =================
 
     private fun refresh() {
+        if (appliedNight != MapFeeder.nightNow && !isFinishing) {
+            recreate()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+            return
+        }
         for (r in refreshers) r()
         if (::pvRaw.isInitialized && MapFeeder.previewVer != shownPv) {
             shownPv = MapFeeder.previewVer

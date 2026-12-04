@@ -257,6 +257,7 @@ object MapFeeder {
         leadMs = sp.getInt("lead_ms", 300)
         progress = sp.getBoolean("trip_prog", true)
         if (!MapStylePolicy.isValid(theme)) theme = 1
+        applyNight()
     }
 
     /** v5.9 弯道急缓上色（v6.1 起 "#Q,1/0"；原来的 "#q" 和屏幕数据线速度撞了） */
@@ -332,6 +333,7 @@ object MapFeeder {
             else -> !Brightness.isDaytimeNow()
         }
         nightNow = n
+        NavStyle.syncDayNight(n)
         val v = if (n) 1 else 0
         if (v != nightSent && BleLink.isConnected) {
             nightSent = v
