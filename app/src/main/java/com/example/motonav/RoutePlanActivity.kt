@@ -144,6 +144,8 @@ class RoutePlanActivity : AppCompatActivity() {
     private var insetBottom = 0
     private var suppressSearch = false
     private var fromHome = false                 // v6.3 从首页带目的地进来的：返回直接回首页
+    private var autoPickOnSearch = false
+    private var autoNavOnReady = false
     private var tips: List<Tip> = emptyList()
 
     @Suppress("DEPRECATION")
@@ -224,10 +226,23 @@ class RoutePlanActivity : AppCompatActivity() {
     private fun handleHomeIntent(i: Intent?): Boolean {
         if (i == null) return false
         fromHome = i.getBooleanExtra(EXTRA_FROM_HOME, false)
+        autoNavOnReady = i.getBooleanExtra(EXTRA_AUTO_NAV, false)
+        autoPickOnSearch = i.getBooleanExtra(EXTRA_AUTO_PICK, false)
         i.getStringExtra(EXTRA_SHARE)?.let { importShare(it); return true }      // v4.4 从高德分享过来的
         if (i.hasExtra(EXTRA_LAT)) {
             chooseDest(i.getStringExtra(EXTRA_NAME) ?: "目的地", i.getStringExtra(EXTRA_ADDR) ?: "",
                 i.getDoubleExtra(EXTRA_LAT, 0.0), i.getDoubleExtra(EXTRA_LNG, 0.0))
+            return true
+        }
+        val query = i.getStringExtra(EXTRA_QUERY)?.trim().orEmpty()
+        if (query.isNotEmpty()) {
+            toSearchMode()
+            suppressSearch = true
+            input.setText(query)
+            input.setSelection(query.length)
+            suppressSearch = false
+            showMessage("正在搜索「$query」…")
+            doSearch(query)
             return true
         }
         return false
@@ -241,6 +256,9 @@ class RoutePlanActivity : AppCompatActivity() {
         const val EXTRA_LAT = "dest_lat"
         const val EXTRA_LNG = "dest_lng"
         const val EXTRA_FROM_HOME = "from_home"
+        const val EXTRA_QUERY = "dest_query"
+        const val EXTRA_AUTO_PICK = "auto_pick"
+        const val EXTRA_AUTO_NAV = "auto_nav"
     }
 
     // ================= v4.4 导入高德分享的路线 =================
@@ -535,7 +553,14 @@ class RoutePlanActivity : AppCompatActivity() {
     private fun showTips(list: List<Tip>) {
         tips = list
         listBox.removeAllViews()
-        if (list.isEmpty()) { showMessage("没有找到，换个说法试试"); return }
+        if (list.isEmpty()) { autoPickOnSearch = false; showMessage("没有找到，换个说法试试"); return }
+        if (autoPickOnSearch) {
+            autoPickOnSearch = false
+            val first = list.first()
+            val sub = listOf(first.district ?: "", first.address ?: "").filter { it.isNotBlank() }.joinToString(" ")
+            chooseDest(first.name ?: "目的地", sub, first.point.latitude, first.point.longitude)
+            return
+        }
         listBox.addView(sectionLabel("搜索结果"))
         for (t in list.take(12)) {
             val p = t.point
@@ -914,6 +939,10 @@ class RoutePlanActivity : AppCompatActivity() {
         startBtn.alpha = 1f; startBtn.isEnabled = true
         select(ids[0])
         sheet.post { zoomToRoutes(paths) }
+        if (autoNavOnReady) {
+            autoNavOnReady = false
+            handler.postDelayed({ if (!isFinishing && !starting) startNav() }, 350)
+        }
     }
 
     /** v4.4 比较 SDK 算出的路线和分享的路线，结果写在目的地下面 */

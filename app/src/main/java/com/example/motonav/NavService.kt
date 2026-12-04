@@ -75,11 +75,13 @@ class NavService : Service() {
         Weather.init(this)                // v5.4 圆屏天气页
         AmapProbe.ensureReceiver(this)    // v3.5 高德探测：接收车机版广播
         NaviVoice.load(this)              // v3.8 导航语音
+        RemotePushServer.start(this)      // 局域网 HTTP 接收苹果快捷指令投送的目的地
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
+        RemotePushServer.stop()
         AmapCaptureHost.serviceStopped(this)
         running = false
         CallWatcher.stop()                // v5.0

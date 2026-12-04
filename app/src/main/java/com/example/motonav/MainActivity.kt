@@ -190,6 +190,7 @@ class MainActivity : AppCompatActivity() {
         Weather.init(this)                           // v5.4 天气
         Brightness.load(this)
         NaviVoice.load(this)                           // v3.8 导航语音设置
+        RemotePushServer.load(this)
 
         window.statusBarColor = BG
         window.navigationBarColor = BG
@@ -239,6 +240,7 @@ class MainActivity : AppCompatActivity() {
         setCol.addView(section("map", "🗺", "码表风格与显示", { mapSummary() }) { mapSection(it) })
         setCol.addView(section("voice", "🔊", "导航语音", { voiceSummary() }) { voiceSection(it) })
         setCol.addView(section("key", "🔑", "地图 Key 与天气", { keySummary() }, forceOpen = !Keys.hasAmap(this)) { keySection(it) })
+        setCol.addView(section("remote", "📲", "远程投送（苹果快捷指令）", { remoteSummary() }) { remoteSection(it) })
         setCol.addView(section("sys", "⚙", "权限与系统", { sysSummary() }) { sysSection(it) })
         devWrap = section("dev", "🛠", "开发者选项", { "底图来源、高德探测、运行日志" }) { devSection(it) }.apply {
             visibility = if (uiPrefs.getBoolean("dev_mode", false)) View.VISIBLE else View.GONE
@@ -258,8 +260,9 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(WatchViewport.wrapContent(this, shell))
 
-        // 权限已经给过：打开 App 就自动启动后台服务并连接圆屏
+        // 权限已经给过：打开 App 就自动启动后台服务；同时按需启动局域网投送监听
         if (hasPermissions()) NavService.start(this)
+        else if (RemotePushServer.enabled) RemotePushServer.start(this)
         refresh()
         // v7.5 来电显示开着、却没有电话权限（比如卸载重装后）：打开 App 时顺便要一下，不然来电显示悄悄失效
         if (savedInstanceState == null && hasPermissions() && CallWatcher.enabled &&
@@ -1383,6 +1386,139 @@ class MainActivity : AppCompatActivity() {
     private fun sysSummary(): String =
         (if (hasPermissions()) "权限已全" else "缺权限") + " · " +
             (if (isIgnoringBatteryOptimization()) "省电已放行" else "建议关省电限制")
+
+    // ================= 远程投送（局域网 HTTP + 苹果快捷指令） =================
+
+    private fun remoteSummary(): String {
+        if (!RemotePushServer.enabled) return "已关闭"
+        val ip = RemotePushServer.localIpv4()
+        val host = if (ip.isNotEmpty()) "$ip:${RemotePushServer.port}" else "端口 ${RemotePushServer.port}"
+        return (if (RemotePushServer.running) "监听中 $host" else RemotePushServer.statusText) +
+            if (RemotePushServer.token.isNotEmpty()) " · 已设口令" else ""
+    }
+
+    private fun remoteSection(card: LinearLayout) {
+        card.addView(settingRow("开启局域网接收", "连接手机热点或同一 Wi-Fi 时接收投送地址",
+            toggle({ RemotePushServer.enabled }) { on ->
+                RemotePushServer.setEnabled(this, on)
+                toast(if (on) "已开启局域网投送接收" else "已关闭局域网投送接收")
+            }))
+        card.addView(divider())
+        card.addView(settingRow("投送后自动开始导航", "关闭时停在路线确认页；开启后算路完成直接进码表",
+            toggle({ RemotePushServer.autoNav }) { on ->
+                RemotePushServer.setAutoNav(this, on)
+            }))
+        card.addView(divider())
+
+        val epLabel = label("", 12f, CYAN).apply { setPadding(0, dp(4), 0, dp(2)); setTextIsSelectable(true) }
+        val statLabel = label("", 11.5f, SUB).apply { setPadding(0, dp(2), 0, dp(8)) }
+        card.addView(epLabel)
+        card.addView(statLabel)
+        epLabel.setOnClickListener {
+            val url = RemotePushServer.endpointUrl()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("MotoNav 投送地址", url))
+            toast("已复制投送地址：$url")
+        }
+
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(8)) }
+        row1.addView(pillButton("配置端口 / 口令", STROKE) { showRemotePushConfig() },
+            LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(8) })
+        row1.addView(pillButton("复制投送地址", PURPLE) {
+            val url = RemotePushServer.endpointUrl()
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("MotoNav 投送地址", url))
+            toast("已复制：$url")
+        }, LinearLayout.LayoutParams(0, dp(38), 1f))
+        card.addView(row1)
+
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(pillButton("快捷指令教程", STROKE) { showShortcutGuideDialog() },
+            LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(8) })
+        row2.addView(pillButton("本机测试投送", CYAN) { testRemotePushSelf() },
+            LinearLayout.LayoutParams(0, dp(38), 1f))
+        card.addView(row2)
+
+        refreshers += {
+            val ep = RemotePushServer.endpointUrl()
+            val mdns = RemotePushServer.mdnsUrl()
+            epLabel.text = "接收地址（点击复制）：\n$ep\nmDNS 备用：$mdns"
+            val last = RemotePushServer.lastPushText
+            statLabel.text = "状态：${RemotePushServer.statusText}" +
+                (if (RemotePushServer.mdnsActive) " · mDNS 已广播" else "") +
+                (if (RemotePushServer.token.isNotEmpty()) " · 口令保护中" else " · 无口令") +
+                (if (last.isNotEmpty()) "\n最近：$last" else "")
+        }
+    }
+
+    private fun showRemotePushConfig() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(6)) }
+        box.addView(label("监听端口（1024~65535，默认 8765）", 13f, TEXT, bold = true))
+        val portIn = EditText(this).apply {
+            setText(RemotePushServer.port.toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setTextColor(TEXT); setHintTextColor(SUB); setSingleLine(true)
+        }
+        box.addView(portIn, lpMatch(top = 4, bottom = 10))
+        box.addView(label("访问口令 Token（可选，留空表示不校验）", 13f, TEXT, bold = true))
+        val tokIn = EditText(this).apply {
+            hint = "留空或填写任意口令"
+            setText(RemotePushServer.token)
+            setTextColor(TEXT); setHintTextColor(SUB); setSingleLine(true)
+        }
+        box.addView(tokIn, lpMatch(top = 4, bottom = 6))
+
+        android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("远程投送配置")
+            .setView(box)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存并重启服务") { _, _ ->
+                val p = portIn.text.toString().trim().toIntOrNull()
+                if (p == null || p !in 1024..65535) { toast("端口需在 1024~65535 之间"); return@setPositiveButton }
+                RemotePushServer.saveConfig(this, RemotePushServer.enabled, p, tokIn.text.toString(), RemotePushServer.autoNav)
+                toast("已保存，监听端口 $p")
+            }
+            .show()
+    }
+
+    private fun showShortcutGuideDialog() {
+        android.app.AlertDialog.Builder(this, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("苹果快捷指令投送指南")
+            .setMessage(RemotePushServer.shortcutGuideText())
+            .setPositiveButton("复制投送 URL") { _, _ ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("URL", RemotePushServer.endpointUrl()))
+                toast("已复制投送 URL")
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun testRemotePushSelf() {
+        if (!RemotePushServer.enabled || !RemotePushServer.running) {
+            RemotePushServer.start(this)
+        }
+        Thread {
+            try {
+                val url = java.net.URL("http://127.0.0.1:${RemotePushServer.port}/nav")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2000
+                    readTimeout = 2000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    if (RemotePushServer.token.isNotEmpty()) setRequestProperty("X-Token", RemotePushServer.token)
+                }
+                val payload = """{"name":"天安门广场","lat":39.9037,"lng":116.3978,"coord":"gcj02"}"""
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                conn.disconnect()
+                runOnUiThread { if (code != 200) toast("投送测试失败：HTTP $code") }
+            } catch (e: Exception) {
+                runOnUiThread { toast("投送测试出错：${e.message}") }
+            }
+        }.start()
+    }
 
     // ================= 小组件 =================
 
